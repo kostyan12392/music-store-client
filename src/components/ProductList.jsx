@@ -1,179 +1,234 @@
 import { useState, useEffect } from 'react';
-import { useLocalStorage } from '../hooks/useLocalStorage';
+import {
+  fetchProducts,
+  addProduct,
+  updateProduct,
+  deleteProduct,
+} from '../api';
 import './ProductList.css';
 
-const INITIAL_PRODUCTS = [
-  { id: 1, title: 'Abbey Road', artist: 'The Beatles', price: 3500, genre: 'Rock', format: 'Vinyl' },
-  { id: 2, title: 'Nevermind', artist: 'Nirvana', price: 1200, genre: 'Grunge', format: 'CD' },
-  { id: 3, title: 'Random Access Memories', artist: 'Daft Punk', price: 4200, genre: 'Electronic', format: 'Vinyl' },
-];
+function ProductList({ user }) {
+  // Данные с сервера
+  const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
-function ProductList() {
-  // Основное состояние: список товаров (синхронизируется с localStorage)
-  const [products, setProducts] = useLocalStorage('products', INITIAL_PRODUCTS);
-
-  // Поля формы
+  // Поля формы добавления
   const [title, setTitle] = useState('');
   const [artist, setArtist] = useState('');
   const [price, setPrice] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Фильтр и сортировка
-  const [filterGenre, setFilterGenre] = useState('all');
-  const [sortBy, setSortBy] = useState('default');
+  // Поиск с debounce
+  const [searchInput, setSearchInput] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
 
-  // Статус автосохранения (для debounce)
-  const [saveStatus, setSaveStatus] = useState('saved');
+  // Состояние для РЕДАКТИРОВАНИЯ (встроенное)
+  const [editingId, setEditingId] = useState(null);
+  const [editPriceValue, setEditPriceValue] = useState('');
 
-  // Имитация загрузки
-  const [isLoading, setIsLoading] = useState(true);
+  const isAdmin = user?.role === 'admin';
 
-  // ЭФФЕКТ 1: изменение заголовка вкладки
+  // === ЗАГРУЗКА ===
+  async function loadProducts() {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetchProducts(searchQuery);
+      setProducts(res.data);
+    } catch (err) {
+      setError(err.response?.data?.error || 'Ошибка загрузки товаров');
+    } finally {
+      setLoading(false);
+    }
+  }
+
   useEffect(() => {
-    document.title = `Каталог (${products.length} товаров)`;
+    loadProducts();
+  }, [searchQuery]);
+
+  // Debounce для поиска
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSearchQuery(searchInput);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  // Заголовок вкладки
+  useEffect(() => {
+    document.title = `Каталог (${products.length})`;
   }, [products.length]);
 
-  // ЭФФЕКТ 2: имитация загрузки при монтировании (1 секунда)
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setIsLoading(false);
-    }, 1000);
-
-    return () => clearTimeout(timer);
-  }, []);
-
-  // ЭФФЕКТ 3: debounce автосохранения (500 мс)
-  useEffect(() => {
-    setSaveStatus('saving');
-
-    const timer = setTimeout(() => {
-      setSaveStatus('saved');
-    }, 500);
-
-    return () => clearTimeout(timer);
-  }, [products]);
-
-  // Добавить товар
-  function handleAdd(e) {
+  // === ДОБАВЛЕНИЕ ===
+  async function handleAdd(e) {
     e.preventDefault();
-
     if (!title.trim() || !artist.trim() || !price) {
       alert('Заполните все поля');
       return;
     }
 
-    const newProduct = {
-      id: Date.now(),
+    const tempProduct = {
+      id: Date.now(), 
       title: title.trim(),
       artist: artist.trim(),
       price: Number(price),
+      stock: 10, // Жестко задаем склад
       genre: 'Other',
       format: 'Vinyl',
+      _optimistic: true,
     };
 
-    setProducts([...products, newProduct]);
-
+    setProducts((prev) => [...prev, tempProduct]);
     setTitle('');
     setArtist('');
     setPrice('');
+    setIsSubmitting(true);
+
+    try {
+      const { id, _optimistic, ...dataToSend } = tempProduct;
+      const res = await addProduct(dataToSend);
+      setProducts((prev) =>
+        prev.map((p) => (p.id === tempProduct.id ? res.data : p))
+      );
+    } catch (err) {
+      setProducts((prev) => prev.filter((p) => p.id !== tempProduct.id));
+      alert(err.response?.data?.error || 'Не удалось добавить товар');
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
-  // Удалить товар
-  function handleDelete(id) {
-    setProducts(products.filter(p => p.id !== id));
+  // === УДАЛЕНИЕ ===
+  async function handleDelete(id) {
+    const backup = products;
+    setProducts((prev) => prev.filter((p) => p.id !== id));
+    try {
+      await deleteProduct(id);
+    } catch (err) {
+      setProducts(backup);
+      alert(err.response?.data?.error || 'Не удалось удалить товар');
+    }
   }
 
-  // Фильтр + сортировка
-  const visibleProducts = products
-    .filter(p => filterGenre === 'all' || p.genre === filterGenre)
-    .sort((a, b) => {
-      if (sortBy === 'price-asc') return a.price - b.price;
-      if (sortBy === 'price-desc') return b.price - a.price;
-      if (sortBy === 'title') return a.title.localeCompare(b.title);
-      return 0;
-    });
+  // === РЕДАКТИРОВАНИЕ: Шаг 1 (Начать) ===
+  function startEdit(product) {
+    setEditingId(product.id);
+    setEditPriceValue(product.price);
+  }
 
-  if (isLoading) {
-    return <p className="loading">Загрузка каталога...</p>;
+  // === РЕДАКТИРОВАНИЕ: Шаг 2 (Сохранить) ===
+  async function saveEdit(product) {
+    const newPriceNum = Number(editPriceValue);
+    if (isNaN(newPriceNum) || newPriceNum <= 0) {
+      alert('Введите корректную цену (больше 0)');
+      return;
+    }
+
+    const backup = products;
+    
+    // Формируем объект для отправки (убираем служебные поля)
+    const { createdAt, updatedAt, rating, _optimistic, ...cleanProduct } = product;
+    const updatedData = { ...cleanProduct, price: newPriceNum };
+
+    // Оптимистично обновляем UI
+    setProducts((prev) =>
+      prev.map((p) => (p.id === product.id ? { ...p, price: newPriceNum } : p))
+    );
+    setEditingId(null); // Скрываем режим редактирования
+
+    try {
+      // Отправляем PUT запрос
+      const res = await updateProduct(product.id, updatedData);
+      // Обновляем реальными данными с сервера
+      setProducts((prev) =>
+        prev.map((p) => (p.id === product.id ? res.data : p))
+      );
+    } catch (err) {
+      // Откат при ошибке
+      setProducts(backup);
+      alert(err.response?.data?.error || 'Не удалось обновить товар');
+    }
+  }
+
+  // === РЕНДЕР ===
+  if (loading && products.length === 0) return <p className="loading">Загрузка товаров...</p>;
+  
+  if (error && products.length === 0) {
+    return (
+      <div className="error-block">
+        <p className="error-message">{error}</p>
+        <button onClick={loadProducts}>Повторить</button>
+      </div>
+    );
   }
 
   return (
     <div className="product-list">
       <h1>Каталог музыкальных товаров</h1>
 
-      <div className={`save-status ${saveStatus}`}>
-        {saveStatus === 'saving' ? '💾 Сохранение...' : '✓ Сохранено'}
-      </div>
+      <input
+        type="text"
+        placeholder="🔍 Поиск по названию или исполнителю..."
+        value={searchInput}
+        onChange={(e) => setSearchInput(e.target.value)}
+        className="search-input"
+      />
 
-      <form onSubmit={handleAdd} className="add-form">
-        <input
-          type="text"
-          placeholder="Название"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-        <input
-          type="text"
-          placeholder="Исполнитель"
-          value={artist}
-          onChange={(e) => setArtist(e.target.value)}
-        />
-        <input
-          type="number"
-          placeholder="Цена"
-          value={price}
-          onChange={(e) => setPrice(e.target.value)}
-        />
-        <button type="submit">Добавить</button>
-      </form>
+      {isAdmin && (
+        <form onSubmit={handleAdd} className="add-form">
+          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Название" />
+          <input value={artist} onChange={(e) => setArtist(e.target.value)} placeholder="Исполнитель" />
+          <input type="number" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="Цена" min="0" />
+          <button type="submit" disabled={isSubmitting}>
+            {isSubmitting ? 'Добавление...' : 'Добавить'}
+          </button>
+        </form>
+      )}
 
-      <div className="controls">
-        <label>
-          Жанр:
-          <select value={filterGenre} onChange={(e) => setFilterGenre(e.target.value)}>
-            <option value="all">Все</option>
-            <option value="Rock">Rock</option>
-            <option value="Grunge">Grunge</option>
-            <option value="Electronic">Electronic</option>
-            <option value="Other">Other</option>
-          </select>
-        </label>
-
-        <label>
-          Сортировка:
-          <select value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
-            <option value="default">По умолчанию</option>
-            <option value="price-asc">Цена ↑</option>
-            <option value="price-desc">Цена ↓</option>
-            <option value="title">По названию</option>
-          </select>
-        </label>
-      </div>
-
-      {visibleProducts.length === 0 ? (
-        <p className="empty">Нет товаров по фильтру</p>
+      {products.length === 0 ? (
+        <p className="empty">{searchQuery ? 'Ничего не найдено' : 'Нет товаров'}</p>
       ) : (
         <ul className="items">
-          {visibleProducts.map(product => (
-            <li key={product.id} className="item">
-              <div>
+          {products.map((product) => (
+            <li key={product.id} className={`item ${product._optimistic ? 'optimistic' : ''}`}>
+              
+              <div className="item-info">
                 <strong>{product.title}</strong> — {product.artist}
-                <span className="price">{product.price} ₽</span>
-                <span className="meta">({product.genre}, {product.format})</span>
+                
+                {/* Если этот товар редактируется — показываем инпут, иначе текст */}
+                {editingId === product.id ? (
+                  <span className="edit-inline">
+                    <input
+                      type="number"
+                      value={editPriceValue}
+                      onChange={(e) => setEditPriceValue(e.target.value)}
+                      className="edit-input"
+                      autoFocus
+                    />
+                    <button onClick={() => saveEdit(product)} className="save-btn">💾</button>
+                    <button onClick={() => setEditingId(null)} className="cancel-btn">❌</button>
+                  </span>
+                ) : (
+                  <span className="price">{product.price} ₽</span>
+                )}
+                
+                <span className="stock-info"> (На складе: {product.stock || 10} шт.)</span>
               </div>
-              <button
-                className="delete-btn"
-                onClick={() => handleDelete(product.id)}
-              >
-                Удалить
-              </button>
+
+              {/* Кнопки управления (скрываем, пока идет редактирование) */}
+              {isAdmin && editingId !== product.id && (
+                <div className="actions">
+                  <button onClick={() => startEdit(product)} className="edit-btn">Изменить</button>
+                  <button onClick={() => handleDelete(product.id)} className="delete-btn">Удалить</button>
+                </div>
+              )}
             </li>
           ))}
         </ul>
       )}
 
-      <p className="stats">
-        Всего товаров: {products.length} | Показано: {visibleProducts.length}
-      </p>
+      <p className="stats">Всего товаров: {products.length}</p>
     </div>
   );
 }
