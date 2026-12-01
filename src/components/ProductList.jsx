@@ -8,28 +8,28 @@ import {
 import './ProductList.css';
 
 function ProductList({ user }) {
-  // Данные с сервера
+  
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  // Поля формы добавления
+  
   const [title, setTitle] = useState('');
   const [artist, setArtist] = useState('');
   const [price, setPrice] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Поиск с debounce
+  
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Состояние для РЕДАКТИРОВАНИЯ (встроенное)
+  
   const [editingId, setEditingId] = useState(null);
   const [editPriceValue, setEditPriceValue] = useState('');
 
   const isAdmin = user?.role === 'admin';
 
-  // === ЗАГРУЗКА ===
+  
   async function loadProducts() {
     setLoading(true);
     setError(null);
@@ -47,7 +47,7 @@ function ProductList({ user }) {
     loadProducts();
   }, [searchQuery]);
 
-  // Debounce для поиска
+  
   useEffect(() => {
     const timer = setTimeout(() => {
       setSearchQuery(searchInput);
@@ -73,7 +73,7 @@ function ProductList({ user }) {
       title: title.trim(),
       artist: artist.trim(),
       price: Number(price),
-      stock: 10, // Жестко задаем склад
+      stock: 10, 
       genre: 'Other',
       format: 'Vinyl',
       _optimistic: true,

@@ -4,14 +4,14 @@ const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL,
 });
 
-// Автоматически подставляем токен в каждый запрос
+
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('token');
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
 
-// === Auth ===
+
 export const login = (email, password) =>
   api.post('/auth/login', { email, password });
 
@@ -20,7 +20,7 @@ export const register = (email, password) =>
 
 export const getProfile = () => api.get('/auth/profile');
 
-// === Products ===
+
 export const fetchProducts = (search = '') =>
   api.get('/products', { params: search ? { search } : {} });
 

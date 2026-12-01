@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import Login from './components/Login';
 import ProductList from './components/ProductList';
+import StoreChat from './components/StoreChat';
 import './App.css';
 
 function App() {
-  // Пользователь из localStorage (если уже залогинен)
   const [user, setUser] = useState(() => {
     const stored = localStorage.getItem('user');
     return stored ? JSON.parse(stored) : null;
@@ -28,7 +28,10 @@ function App() {
         </span>
         <button onClick={handleLogout}>Выйти</button>
       </header>
-      <ProductList user={user} />
+      <main className="app-main">
+        <ProductList user={user} />
+        <StoreChat user={user} />
+      </main>
     </div>
   );
 }
